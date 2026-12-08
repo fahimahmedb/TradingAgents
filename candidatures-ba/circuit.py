@@ -10,11 +10,26 @@ from urllib.parse import urlsplit
 
 R3_CHECKS = ("READ", "TARGET", "FACTS", "FIT", "STYLE", "RENDER", "CHANNEL")
 R3_RULES = (
-    "B7", "B16", "B17", "B18", "B19", "B20", "B26", "B27", "B28", "B29", "B30",
+    "B6", "B7", "B16", "B17", "B18", "B19", "B20", "B26", "B27", "B28", "B29", "B30",
     "B43", "B50", "B60", "B71", "B72", "B73", "B74", "B75", "B76", "B77", "B78",
-    "B79", "B80", "B81",
+    "B79", "B80", "B81", "B87", "B88",
 )
-SENT_STATES = {"SUBMITTED", "SUBMISSION_CONFIRMED"}
+SENT_STATES = {"SENT", "SUBMITTED", "SUBMISSION_CONFIRMED"}
+NO_REPLAY_STATES = SENT_STATES | {
+    "DISPATCH_PENDING", "UNKNOWN", "SUBMISSION_UNCERTAIN", "REJECTED", "PARK_PROCESSUS_ACTIF",
+}
+SALARIED_CONTRACTS = {"CDI", "CDD", "INTERIM"}
+ADJACENT_ROLES = {
+    "ANALYSE_FONCTIONNELLE", "RECETTE_HOMOLOGATION", "SUPPORT_APPLICATIF_METIER",
+    "CONSULTANT_FONCTIONNEL", "PROJET_ORGANISATION_TRANSFORMATION",
+    "DATA_QUALITY", "REPORTING_BANCAIRE", "RISQUES_OPERATIONNELS",
+}
+
+
+def has_proof(value):
+    return isinstance(value, str) and bool(value.strip()) and value.strip().upper() not in {
+        "UNKNOWN", "PARK", "BLOCK", "N/A", "NON ETABLI", "NON ÉTABLI",
+    }
 PHASES = {"recherche", "preparation", "depot", "suivi"}
 
 
@@ -74,11 +89,19 @@ def qualify(offer):
         return Decision("PARK_CLOSED", "Fermeture constatée")
     if not spontaneous and (offer.get("open") is not True or not offer.get("opening_proof")):
         return Decision("PARK_OPENING", "Ouverture à établir")
-    if offer.get("contract") != "CDI" or offer.get("region") != "IDF":
-        return Decision("PARK_SCOPE", "CDI et Île-de-France à établir")
-    duties = {normalize(text) for text in offer.get("duties", ()) if normalize(text)}
-    if offer.get("project_role") is not True or len(duties) < 2:
-        return Decision("PARK_SCOPE", "Deux missions projet requises")
+    contract = offer.get("contract")
+    if contract not in SALARIED_CONTRACTS or offer.get("region") != "IDF":
+        return Decision("PARK_SCOPE", "Contrat salarié V6.13 et Île-de-France à établir ; freelance/portage hors dépôt autonome")
+    if contract != "CDI" and not has_proof(offer.get("contract_proof")):
+        return Decision("PARK_SCOPE", "Contrat CDD/intérim à sourcer ; mission longue seule insuffisante")
+    duties = {normalize(text).casefold() for text in offer.get("duties", ()) if isinstance(text, str) and normalize(text)}
+    project = offer.get("project_role") is True and len(duties) >= 2
+    adjacent = (offer.get("role_family") in ADJACENT_ROLES
+                and has_proof(offer.get("sector_fit_proof"))
+                and has_proof(offer.get("role_fit_proof"))
+                and (len(duties) >= 2 or (len(duties) == 1 and has_proof(offer.get("central_duty_proof")))))
+    if not (project or adjacent):
+        return Decision("PARK_SCOPE", "Deux missions projet ou responsabilités adjacentes V6.13 sourcées et compatibles à établir")
     if any(not x.get("proved") for x in offer.get("indispensable", ())):
         return Decision("PARK_REQUIREMENTS", "Exigence indispensable à établir")
     if not offer.get("reference") or not offer.get("employer") or not origin(offer.get("source", "")):
@@ -92,7 +115,7 @@ def duplicate(offer, rows):
     for row in rows:
         same_id = bool(keys & {row.get("reference"), *row.get("aliases", ())})
         if same_id and normalize(row["employer"]).casefold() == employer:
-            if row.get("status") in SENT_STATES | {"DISPATCH_PENDING", "UNKNOWN", "SUBMISSION_UNCERTAIN"}:
+            if row.get("status") in NO_REPLAY_STATES:
                 return Decision("BLOCK_DUPLICATE", "Candidature ou tentative à réconcilier")
     return Decision("PASS", "Aucun envoi concurrent dans les lignes rapprochées")
 
@@ -279,7 +302,7 @@ def sent_evidence(offer, event):
 
 def pending_work(rows, limit=5):
     eligible = [row for row in rows if row.get("open") and row.get("qualified")
-                and row.get("next_action") and row.get("status") not in SENT_STATES]
+                and row.get("next_action") and row.get("status") not in NO_REPLAY_STATES]
     return sorted(eligible, key=lambda r: (r.get("priority", 9), r.get("deadline") or "9999", r["reference"]))[:limit]
 
 

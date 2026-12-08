@@ -26,6 +26,12 @@ Pour générer la lettre, le dossier inclut les directives actives, une trace de
 
 Dans `pieces.py`, `make_variant` réordonne les blocs issus du V3 et vérifie leurs faits et leur extraction. `qualify_variant` lie le contrôle visuel aux empreintes du V3, de la variante et de son rendu. Enregistrer le reçu sur le dossier. Le choix de `select_cv` repose sur la référence exacte et l’autorisation active dans le mandat.
 
+## Périmètre V6.13 (B6, B87, B88)
+
+Le dépôt salarié couvre `CDI`, `CDD` et `INTERIM` en `IDF`. Pour CDD/intérim, `contract_proof` cite le contrat réel ; une mission longue n’est pas un type de contrat à elle seule. Freelance/portage restent à qualifier humainement selon le TJM et les conditions, sans dépôt autonome via R3. Ne pas les coder CDI.
+
+La voie projet historique reste `project_role: true` avec deux missions distinctes. Pour une fonction adjacente, renseigner `role_family` avec une valeur de `ADJACENT_ROLES` dans `circuit.py`, `sector_fit_proof` (secteur réel compatible B6), `role_fit_proof` (missions publiées et correspondance aux faits attestés), et `duties` (deux responsabilités distinctes, ou une responsabilité centrale avec `central_duty_proof`). Ces champs sont des preuves déclarées à relire, non une validation sémantique automatique. Ne pas coder helpdesk, production Middle/Back Office ou développement pur comme support métier. Aucun filtre de salaire ajouté. Les exigences indispensables, dont la langue orale et les certifications selon G1, restent à renseigner dans `indispensable`. B6/B87/B88 entrent dans le reçu R3 : relire et requalifier les dossiers affectés, jamais renvoyer les dépôts historiques. Les statuts `SENT`, `REJECTED` et `PARK_PROCESSUS_ACTIF` bloquent aussi une réémission de la même référence.
+
 ## Réserver, transmettre, réconcilier
 
 - Appeler `sheets_guard.js` avec les outils Sheets, l’identifiant du suivi et le `sheetId` de Mandat. Initialiser `B83` à `LIBRE` une seule fois. Le script utilise `findReplace` sur la cellule seule et vérifie l’acquisition par relecture. Les index sont à base zéro.

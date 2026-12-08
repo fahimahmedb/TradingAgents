@@ -40,6 +40,61 @@ class CircuitTests(unittest.TestCase):
         needed = {**self.offer, "indispensable": [{"name": "Critère non établi"}]}
         self.assertEqual(qualify(needed).status, "PARK_REQUIREMENTS")
 
+    def test_v613_contrats_salaries_et_preuves(self):
+        for contract in ("CDI", "CDD", "INTERIM"):
+            with self.subTest(contract=contract):
+                offer = {**self.offer, "contract": contract, "contract_proof": "Fiche employeur : contrat déclaré"}
+                self.assertTrue(preflight(offer, self.route, [], self.request).ok)
+                self.assertTrue(dispatch_gate(offer, self.route, [], self.request, None).ok)
+        for contract in ("STAGE", "ALTERNANCE", "FREELANCE", "PORTAGE", "MISSION_LONGUE", "UNKNOWN", None):
+            with self.subTest(contract=contract):
+                self.assertEqual(qualify({**self.offer, "contract": contract}).status, "PARK_SCOPE")
+        for proof in (None, " ", "UNKNOWN", True):
+            self.assertEqual(qualify({**self.offer, "contract": "CDD", "contract_proof": proof}).status, "PARK_SCOPE")
+        self.assertEqual(qualify({**self.offer, "contract": "CDD", "contract_proof": "Fiche", "region": "Lyon"}).status, "PARK_SCOPE")
+
+    def test_v613_roles_adjacents_et_contre_exemples(self):
+        offer = {**self.offer, "project_role": False, "contract": "CDD", "contract_proof": "Fiche CDD",
+                 "sector_fit_proof": "SI bancaire selon la fiche", "role_fit_proof": "Fiche + faits B50",
+                 "duties": ["Exécuter des tests", "Suivre des anomalies"]}
+        for family in ("ANALYSE_FONCTIONNELLE", "RECETTE_HOMOLOGATION", "SUPPORT_APPLICATIF_METIER",
+                       "CONSULTANT_FONCTIONNEL", "PROJET_ORGANISATION_TRANSFORMATION", "DATA_QUALITY",
+                       "REPORTING_BANCAIRE", "RISQUES_OPERATIONNELS"):
+            with self.subTest(family=family):
+                self.assertTrue(dispatch_gate({**offer, "role_family": family}, self.route, [], self.request, None).ok)
+        for family in ("HELPDESK", "DEVELOPPEMENT", "MIDDLE_OFFICE_PRODUCTION", None):
+            self.assertEqual(qualify({**offer, "role_family": family}).status, "PARK_SCOPE")
+        candidate = {**offer, "role_family": "RECETTE_HOMOLOGATION"}
+        for key in ("sector_fit_proof", "role_fit_proof"):
+            self.assertEqual(qualify({**candidate, key: "UNKNOWN"}).status, "PARK_SCOPE")
+        one = {**candidate, "duties": ["Recette bancaire", " recette bancaire "]}
+        self.assertEqual(qualify(one).status, "PARK_SCOPE")
+        self.assertTrue(qualify({**one, "central_duty_proof": "Fiche : responsabilité centrale et B50"}).ok)
+        self.assertEqual(qualify({**one, "central_duty_proof": "Fiche", "duties": []}).status, "PARK_SCOPE")
+        for salary in (None, 35000, 38000, 48000):
+            self.assertTrue(qualify({**candidate, "salary": salary}).ok)
+
+    def test_v613_protections_conservees(self):
+        offer = {**self.offer, "contract": "CDD", "contract_proof": "Fiche CDD",
+                 "role_family": "SUPPORT_APPLICATIF_METIER", "project_role": False,
+                 "sector_fit_proof": "SI financier", "role_fit_proof": "Incidents B50"}
+        cases = [({"client": "Organisme exclu"}, "PARK_EXCLUDED"),
+                 ({"excluded_client_signal": True}, "PARK_CLIENT"), ({"open": False}, "PARK_CLOSED"),
+                 ({"opening_proof": None}, "PARK_OPENING"),
+                 ({"indispensable": [{"name": "Anglais oral C1", "proved": False}]}, "PARK_REQUIREMENTS"),
+                 ({"indispensable": [{"name": "ISTQB", "proved": False}]}, "PARK_REQUIREMENTS"),
+                 ({"source": "http://example.test/"}, "PARK_SOURCE")]
+        for change, expected in cases:
+            self.assertEqual(dispatch_gate({**offer, **change}, self.route, [], self.request, None).status, expected)
+        for status in ("SENT", "SUBMITTED", "SUBMISSION_CONFIRMED", "UNKNOWN", "SUBMISSION_UNCERTAIN",
+                       "DISPATCH_PENDING", "REJECTED", "PARK_PROCESSUS_ACTIF"):
+            self.assertEqual(dispatch_gate(offer, self.route, [{**offer, "status": status}], self.request, None).status,
+                             "BLOCK_DUPLICATE")
+        self.assertEqual(dispatch_gate(offer, self.route, [], {**self.request, "authorized": False}, None).status, "BLOCK_AUTHORITY")
+        self.assertEqual(dispatch_gate(offer, self.route, [], {**self.request, "kind": "reply"}, None).status, "BLOCK_AUTHORITY")
+        self.assertEqual(dispatch_gate(offer, {**self.route, "destination": "https://bad.example.test/"}, [], self.request, None).status, "BLOCK_DESTINATION")
+        self.assertEqual(dispatch_gate(offer, {**self.route, "letter": {**self.route["letter"], "accepts_text": True}}, [], self.request, None).status, "BLOCK_LM_QA")
+
     def test_divulgation_autorisee_pour_la_bonne_destination(self):
         documents = [
             {"kind": "reference", "person": "Tuteur fictif", "relationship": "alternance", "evidence": "accord-1"},
@@ -186,6 +241,12 @@ class DocumentTests(unittest.TestCase):
         Path(generated["files"]["text"]).write_text("nouvelle version", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "modifié"):
             gate_letter(dossier, self.cv, generated, review)
+
+    def test_v613_recu_lie_aux_regles_actives(self):
+        for key in ("B6", "B87", "B88"):
+            self.assertNotEqual(current_context(self.offer, self.route, {**self.rules, key: "Nouvelle règle"}, file_hash(self.cv)), self.context)
+            with self.assertRaisesRegex(ValueError, "Directives R3 incomplètes"):
+                current_context(self.offer, self.route, {k: v for k, v in self.rules.items() if k != key}, file_hash(self.cv))
 
     def test_cv_reorganise_avec_repli_canonique(self):
         profile = {"header": ["Candidat fictif"], "fixed_facts": ["DES Quantitative Trading", "TOEIC 735"],
